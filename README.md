@@ -26,8 +26,12 @@ Codex:
 
 ## Requirements
 
-- [gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`)
 - [uv](https://docs.astral.sh/uv/) (Python dependencies are managed inline via PEP 723), or Python with `tqdm` installed (`pip install tqdm`)
+- One of the following ways to run [gitleaks](https://github.com/gitleaks/gitleaks):
+  - A local `gitleaks` binary, for example from `brew install gitleaks`
+  - Docker with a running daemon that the current user can access
+
+The local binary takes precedence. If it is unavailable but Docker is present, the script prints a warning, runs `docker pull zricethezav/gitleaks:latest` with visible download progress, and uses that image for the scan. The first run therefore requires network access, and subsequent runs still check whether the image is current.
 
 ## Usage
 
@@ -65,7 +69,9 @@ Valid `--type` values are `projects`, `debug`, `tasks`, `sessions`, `archived-se
 
 ## How it works
 
-The script runs gitleaks against each scan target and collects its findings into a merged report. Detected secrets are replaced with `[REDACTED-<rule-id>]` markers, such as `[REDACTED-generic-api-key]`. JSON and JSONL records are parsed before replacement so redaction preserves their structure.
+The script runs gitleaks against each scan target and collects its findings into a merged report. In Docker mode, each host scan target is mounted at `/path`, while a separate bind mount carries the JSON report back to the host. Container paths in the report are translated back to host paths before reporting or redaction.
+
+Detected secrets are replaced with `[REDACTED-<rule-id>]` markers, such as `[REDACTED-generic-api-key]`. JSON and JSONL records are parsed before replacement so redaction preserves their structure.
 
 Gitleaks provides more than 100 detection rules covering AWS keys, GitHub and GitLab tokens, Slack tokens, JWTs, private keys, generic API keys, and credentials in URLs. See the [gitleaks default configuration](https://github.com/gitleaks/gitleaks/blob/master/config/gitleaks.toml) for the full list.
 

@@ -33,6 +33,7 @@ from tqdm import tqdm
 HOME = Path.home()
 CLAUDE_ROOT = Path(os.environ.get("CLAUDE_ROOT", HOME / ".claude"))
 CODEX_ROOT = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
+GITLEAKS_IMAGE = "zricethezav/gitleaks:latest"
 
 # ======================================================================================================================
 # STYLING
@@ -198,31 +199,95 @@ def get_scan_targets(
 # GITLEAKS
 
 
-def scan_target(target_path: str) -> list[dict]:
-    """Run gitleaks on a single target. Called in worker processes."""
+@dataclass(frozen=True)
+class GitleaksRunner:
+    use_docker: bool = False
+
+    def command(self, *args: str) -> list[str]:
+        if self.use_docker:
+            return ["docker", "run", "--rm", GITLEAKS_IMAGE, *args]
+        return ["gitleaks", *args]
+
+    def scan_command(self, target_path: str, report_path: str) -> list[str]:
+        args = [
+            "dir",
+            "--no-banner",
+            "--no-color",
+            "-r",
+            report_path,
+            "-f",
+            "json",
+            target_path,
+        ]
+        if not self.use_docker:
+            return self.command(*args)
+
+        host_target = str(Path(target_path).resolve())
+        host_report = str(Path(report_path).resolve())
+        args[4] = "/report.json"
+        args[-1] = "/path"
+        return [
+            "docker",
+            "run",
+            "--rm",
+            "-v",
+            f"{host_target}:/path",
+            "-v",
+            f"{host_report}:/report.json",
+            GITLEAKS_IMAGE,
+            *args,
+        ]
+
+    def host_path(self, reported_path: str, target_path: str) -> str:
+        if not self.use_docker:
+            return reported_path
+        try:
+            relative_path = Path(reported_path).relative_to("/path")
+        except ValueError:
+            return reported_path
+        return str(Path(target_path).resolve() / relative_path)
+
+
+def get_gitleaks_runner() -> GitleaksRunner | None:
+    if shutil.which("gitleaks"):
+        return GitleaksRunner()
+    if not shutil.which("docker"):
+        return None
+
+    print(
+        f"  {YELLOW}!{RESET} gitleaks not found; using the Docker image "
+        f"{BOLD}{GITLEAKS_IMAGE}{RESET}",
+        flush=True,
+    )
+    print(f"  {CYAN}\u25b8{RESET} Pulling image (download progress follows)...", flush=True)
+    pull = subprocess.run(["docker", "pull", GITLEAKS_IMAGE])
+    if pull.returncode != 0:
+        print(f"  {RED}\u2717{RESET} Failed to pull {GITLEAKS_IMAGE}")
+        return None
+    print()
+    return GitleaksRunner(use_docker=True)
+
+
+def scan_target(target_path: str, runner: GitleaksRunner) -> list[dict]:
+    """Run gitleaks on a single target."""
     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
         report_path = f.name
 
     try:
         subprocess.run(
-            [
-                "gitleaks",
-                "dir",
-                "--no-banner",
-                "--no-color",
-                "-r",
-                report_path,
-                "-f",
-                "json",
-                target_path,
-            ],
+            runner.scan_command(target_path, report_path),
             capture_output=True,
             text=True,
         )
         if os.path.getsize(report_path) > 0:
             with open(report_path) as f:
                 data = json.load(f)
-            return data if isinstance(data, list) else []
+            if not isinstance(data, list):
+                return []
+            for finding in data:
+                if isinstance(finding, dict) and isinstance(finding.get("File"), str):
+                    finding["File"] = runner.host_path(finding["File"], target_path)
+            return data
         return []
     except Exception:
         return []
@@ -466,9 +531,11 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not shutil.which("gitleaks"):
+    runner = get_gitleaks_runner()
+    if runner is None:
         print(
-            f"  {RED}\u2717{RESET} gitleaks not found. Install with: {BOLD}brew install gitleaks{RESET}"
+            f"  {RED}\u2717{RESET} gitleaks is unavailable. Install gitleaks or "
+            "start Docker and try again."
         )
         sys.exit(1)
 
@@ -499,7 +566,7 @@ def main() -> None:
     # Header
     try:
         version = subprocess.run(
-            ["gitleaks", "version"], capture_output=True, text=True
+            runner.command("version"), capture_output=True, text=True
         ).stdout.strip()
     except Exception:
         version = ""
@@ -535,7 +602,7 @@ def main() -> None:
     for t in targets:
         target_label = f"{t.agent.capitalize()} {t.label}"
         with Spinner(f"Scanning {target_label}") as spinner:
-            result = scan_target(str(t.path))
+            result = scan_target(str(t.path), runner)
             elapsed = spinner.elapsed()
         findings.extend(result)
         print(
