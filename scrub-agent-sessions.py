@@ -6,17 +6,19 @@
 # ]
 # ///
 """
-Scan and redact secrets from Claude Code and Codex session logs using gitleaks.
+Scan and redact secrets from Claude Code, Codex, and Pi session logs using gitleaks.
 
 Claude Code: ~/.claude/projects/, debug/, tasks/, and history.jsonl
 Codex:       ~/.codex/sessions/, archived_sessions/, history.jsonl, and
              session_index.jsonl
+Pi:          ~/.pi/agent/sessions/
 """
 
 import argparse
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +35,7 @@ from tqdm import tqdm
 HOME = Path.home()
 CLAUDE_ROOT = Path(os.environ.get("CLAUDE_ROOT", HOME / ".claude"))
 CODEX_ROOT = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
+PI_AGENT_ROOT = Path(os.environ.get("PI_CODING_AGENT_DIR", HOME / ".pi" / "agent"))
 GITLEAKS_IMAGE = "zricethezav/gitleaks:latest"
 
 # ======================================================================================================================
@@ -144,7 +147,7 @@ class ScanTarget:
     target_type: str
 
 
-AGENTS = ("claude", "codex")
+AGENTS = ("claude", "codex", "pi")
 ALL_TARGET_TYPES = (
     "projects",
     "debug",
@@ -184,6 +187,9 @@ def get_scan_targets(
                 "session index",
                 False,
             ),
+        ),
+        "pi": (
+            ("sessions", PI_AGENT_ROOT / "sessions", "sessions", True),
         ),
     }
 
@@ -322,16 +328,21 @@ def _secret_candidates(secret: str):
     """Yield decoded-string variants of a raw-bytes secret.
 
     Gitleaks reports matches from the raw file bytes; when a secret sits inside
-    a JSON-escaped string, its regex can bleed into adjacent backslash escape
-    chars (e.g. a JWT followed by `\\"` gets reported as `<jwt>\\`). Those
-    backslashes are JSON syntax, not part of the decoded value, so also try the
-    stripped variants when searching inside parsed JSON strings.
+    a JSON-escaped string, its regex can bleed into adjacent escape sequences
+    and punctuation (e.g. a JWT followed by `\\n-` gets reported as
+    `<jwt>\\n-`). Those characters are JSON or Markdown syntax, not part of
+    the decoded value, so also try the prefix before each JSON escape.
     """
     seen: set[str] = set()
     for s in (secret, secret.rstrip("\\"), secret.lstrip("\\"), secret.strip("\\")):
         if s and s not in seen:
             seen.add(s)
             yield s
+    for match in re.finditer(r'\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})', secret):
+        candidate = secret[: match.start()]
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            yield candidate
 
 
 def _redact_line(line: str, findings: list[dict]) -> tuple[str, int]:
@@ -540,7 +551,7 @@ def main() -> None:
         sys.exit(1)
 
     agents = list(AGENTS) if args.agent == "both" else [args.agent]
-    roots = {"claude": CLAUDE_ROOT, "codex": CODEX_ROOT}
+    roots = {"claude": CLAUDE_ROOT, "codex": CODEX_ROOT, "pi": PI_AGENT_ROOT}
     missing_agents = [agent for agent in agents if not roots[agent].is_dir()]
     available_agents = [agent for agent in agents if agent not in missing_agents]
 

@@ -1,6 +1,6 @@
 # scrub-agent-sessions
 
-Scan and redact secrets from Claude Code and Codex session logs using [gitleaks](https://github.com/gitleaks/gitleaks).
+Scan and redact secrets from Claude Code, Codex, and Pi session logs using [gitleaks](https://github.com/gitleaks/gitleaks).
 
 Agent sessions can contain API keys, tokens, passwords, and other secrets that appeared in conversations. This script detects and can redact them in place. It scans both supported agents by default, or one selected with `--agent`.
 
@@ -22,7 +22,11 @@ Codex:
 - `$CODEX_HOME/history.jsonl` — prompt history
 - `$CODEX_HOME/session_index.jsonl` — session metadata and titles
 
-`CODEX_HOME` defaults to `~/.codex`. Set `CLAUDE_ROOT` or `CODEX_HOME` to override either data directory.
+Pi:
+
+- `$PI_CODING_AGENT_DIR/sessions/` — session JSONL files
+
+`CODEX_HOME` defaults to `~/.codex`; `PI_CODING_AGENT_DIR` defaults to `~/.pi/agent`. Set `CLAUDE_ROOT`, `CODEX_HOME`, or `PI_CODING_AGENT_DIR` to override an agent data directory.
 
 ## Requirements
 
@@ -39,9 +43,10 @@ The local binary takes precedence. If it is unavailable but Docker is present, t
 # Scan both agents (dry run)
 ./scrub-agent-sessions.py
 
-# Scan only Codex or Claude Code
+# Scan only Codex, Claude Code, or Pi
 ./scrub-agent-sessions.py --agent codex
 ./scrub-agent-sessions.py --agent claude
+./scrub-agent-sessions.py --agent pi
 
 # Redact secrets in place
 ./scrub-agent-sessions.py --redact
@@ -63,7 +68,7 @@ The local binary takes precedence. If it is unavailable but Docker is present, t
 ./scrub-agent-sessions.py --delete 30 --redact
 ```
 
-Valid `--agent` values are `claude`, `codex`, and `both`. The default is `both`.
+Valid `--agent` values are `claude`, `codex`, `pi`, and `both`. The default is `both`.
 
 Valid `--type` values are `projects`, `debug`, `tasks`, `sessions`, `archived-sessions`, `history`, and `session-index`. Multiple `--type` flags can be combined. Types that do not apply to the selected agent are ignored.
 
